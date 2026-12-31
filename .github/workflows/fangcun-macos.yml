@@ -77,6 +77,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.97.0
         with:
           targets: ${{ matrix.target }}
+      - name: Log toolchain info
+        shell: bash
+        run: |
+          echo "sha: $(git rev-parse HEAD)"
+          rustc -Vv
+          cargo -V
       - name: Build and verify disk image
         env:
           TAG: ${{ needs.preview.outputs.tag }}
