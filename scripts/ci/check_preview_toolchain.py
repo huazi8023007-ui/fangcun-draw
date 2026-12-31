@@ -1,6 +1,8 @@
-"""Check that the preview workflows pin Rust 1.97.0 and run ``--locked``.
+"""Check that the preview workflows pin Rust 1.97.0, run ``--locked`` and log versions.
 
-Check direct cargo build commands with optional env and NAME=value prefixes.
+Check direct cargo build commands with optional env and NAME=value prefixes, and
+that each preview build job echoes the commit SHA, ``rustc -Vv`` and ``cargo -V``
+instead of sending them to ``/dev/null`` or only to ``$GITHUB_OUTPUT``.
 This static check does not evaluate workflow conditions or shell expressions.
 
 Usage:
@@ -69,13 +71,31 @@ def commands(line):
     yield args
 
 
+def unlogged(steps):
+    """Log items this job does not print to its build log."""
+    runs = [value for key, value in steps if key == "run"]
+    echoed = any(
+        re.match(r"echo\b", line)
+        and ">" not in line
+        and re.search(r"\$\(git rev-parse HEAD\)|\$\{\{\s*github\.sha\s*\}\}", line)
+        for line in runs
+    )
+    found = {
+        "commit SHA": echoed,
+        "rustc -Vv": any(re.fullmatch(r"rustc -Vv", line) for line in runs),
+        "cargo -V": any(re.fullmatch(r"cargo -V", line) for line in runs),
+    }
+    return [name for name, ok in found.items() if not ok]
+
+
 def check_workflow(path: Path) -> Tuple[bool, str]:
     job = JOBS.get(path.name)
     if not job:
         return False, f"{path.name} has no known preview build job"
     block = job_block(path.read_text(encoding="utf-8"), job)
+    steps = list(step_lines(block))
     pinned = built = False
-    for key, value in step_lines(block):
+    for key, value in steps:
         if key == "uses":
             if value.startswith("dtolnay/rust-toolchain@"):
                 pinned = value == TOOLCHAIN
@@ -98,6 +118,9 @@ def check_workflow(path: Path) -> Tuple[bool, str]:
                 return False, f"{path.name} cannot parse cargo build: {error}"
     if not built:
         return False, f"{path.name} has no cargo build in {job}"
+    missing = unlogged(steps)
+    if missing:
+        return False, f"{path.name} does not echo {', '.join(missing)} in {job}"
     return True, ""
 
 
@@ -111,7 +134,7 @@ def main() -> int:
         for name, ok, msg in failed:
             print(f"FAIL {name}: {msg}", file=sys.stderr)
         return 1
-    print("OK: both preview workflows pin Rust 1.97.0 and run --locked")
+    print("OK: both preview workflows pin Rust 1.97.0, run --locked and log commit, rustc and cargo")
     return 0
 
 
